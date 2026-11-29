@@ -85,6 +85,13 @@ class VoiceRecorder(private val context: Context) {
     /** Amplitude maximale mesurée sur les derniers 100 ms : 0 quand on n'enregistre pas. */
     @Volatile var amplitude: Int = 0
         private set
+
+    /** Niveau observable par Compose, mis à jour en même temps que [amplitude]. */
+    val niveau = mutableIntStateOf(0)
+
+    /** Vrai pendant une pause : plus aucune donnée n'est captée, la mesure est arrêtée. */
+    @Volatile var enPause: Boolean = false
+        private set
     private var mesure: Thread? = null
 
     fun start(): Boolean {
@@ -110,7 +117,9 @@ class VoiceRecorder(private val context: Context) {
                     val courant = recorder ?: break
                     if (courant !== rec) break
                     try {
-                        amplitude = courant.maxAmplitude
+                        val v = if (enPause) 0 else courant.maxAmplitude
+                        amplitude = v
+                        niveau.intValue = v
                     } catch (e: IllegalStateException) {
                         break          // enregistreur déjà libéré par stop()
                     } catch (e: RuntimeException) {
@@ -131,12 +140,48 @@ class VoiceRecorder(private val context: Context) {
         }
     }
 
+    /** Pause ou reprise. Retourne faux si l'appareil refuse : l'appelant garde l'état précédent. */
+    fun basculerPause(): Boolean {
+        val rec = recorder ?: return false
+        return try {
+            if (enPause) {
+                rec.resume()
+                enPause = false
+            } else {
+                rec.pause()
+                enPause = true
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Annule l'enregistrement en cours : arrête la mesure, libère l'enregistreur, efface le fichier. */
+    fun annuler() {
+        val rec = recorder
+        recorder = null
+        mesure?.interrupt()
+        mesure = null
+        amplitude = 0
+        niveau.intValue = 0
+        enPause = false
+        if (rec != null) {
+            try { rec.stop() } catch (e: Exception) { }
+            try { rec.release() } catch (e: Exception) { }
+        }
+        try { file?.delete() } catch (e: Exception) { }
+        file = null
+    }
+
     fun stop(): ByteArray? {
         val rec = recorder ?: return null
         recorder = null
         mesure?.interrupt()
         mesure = null
         amplitude = 0
+        niveau.intValue = 0
+        enPause = false
         return try {
             rec.stop()
             file?.readBytes()
@@ -249,6 +294,8 @@ object AppState {
     var openChat: String? = null
     /** Conversation affichée, y compris « Groupe » : sert à la remise à zéro des non-lus. */
     var chatOuverte: String? = null
+    /** Annulation de l'enregistrement en cours, branchée par l'écran. */
+    var annulerVocal: (() -> Unit)? = null
 }
 
 class MainActivity : ComponentActivity() {
@@ -351,9 +398,15 @@ class MainActivity : ComponentActivity() {
         RelayPoll.setAppVisible(false)
         // App en arrière-plan ou écran éteint : les messages reçus comptent de nouveau
         MeshState.marquerConversationOuverte(null)
+        AppState.annulerVocal?.invoke()
         BleMeshManager.instance?.setAppVisible(false)
         BleMeshManager.instance?.openChatPeer = null
         if (!AppState.runInBackground && AppState.serviceOn) stopMeshService()
+    }
+
+    override fun onDestroy() {
+        AppState.annulerVocal?.invoke()
+        super.onDestroy()
     }
 
     private fun askPermissions() {
@@ -508,30 +561,75 @@ private fun formatMs(ms: Long): String {
     return "%d:%02d".format(s / 60, s % 60)
 }
 
-/** Barres du niveau sonore pendant l'enregistrement : une mesure toutes les 100 ms. */
+/** Panneau d'enregistrement : durée, onde en direct, poubelle, pause, envoi. */
 @Composable
-private fun OndesDirectes(amplitude: () -> Int) {
+private fun PanneauEnregistrement(
+    duree: String,
+    niveau: () -> Int,
+    enPause: Boolean,
+    onPoubelle: () -> Unit,
+    onPause: () -> Unit,
+    onEnvoyer: () -> Unit
+) {
     val barres = remember { mutableStateListOf<Float>() }
     LaunchedEffect(Unit) {
         while (true) {
-            val valeur = amplitude().coerceIn(0, 32_000) / 32_000f
-            barres.add(valeur)
-            if (barres.size > 24) barres.removeAt(0)
+            val v = niveau()
+            // Échelle en décibels : une voix faible reste visible (0 dB = 32767, -60 dB = silence)
+            val n = if (v <= 0) 0f else ((20f * kotlin.math.log10(v / 32767f) + 60f) / 60f).coerceIn(0f, 1f)
+            barres.add(n)
+            if (barres.size > 28) barres.removeAt(0)
             delay(100)
         }
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        barres.forEach { v ->
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(duree, color = SamchatColors.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f).height(30.dp)
+            ) {
+                barres.forEach { v ->
+                    Box(
+                        Modifier
+                            .width(3.dp)
+                            .height((3 + v * 24).dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(SamchatColors.Green)
+                    )
+                }
+                repeat(28 - barres.size) {
+                    Box(
+                        Modifier
+                            .size(3.dp)
+                            .clip(CircleShape)
+                            .background(SamchatColors.Grey.copy(alpha = 0.45f))
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.semantics { contentDescription = t("trash_voice") }) {
+                CircleButton("🗑", Color(0x33DC2626), SamchatColors.Danger, 52.dp) { onPoubelle() }
+            }
+            Spacer(Modifier.width(10.dp))
             Box(
-                Modifier
-                    .width(3.dp)
-                    .height((4 + (v * 26)).dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(SamchatColors.Green)
-            )
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(SamchatColors.Card)
+                    .clickable { onPause() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(t(if (enPause) "resume_recording" else "pause_recording"), color = SamchatColors.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(10.dp))
+            CircleButton("➤", SamchatColors.Green, Color.White, 52.dp) { onEnvoyer() }
         }
     }
 }
@@ -780,6 +878,8 @@ private fun MeshHome(
     var fullscreenPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var theme by remember { mutableStateOf("système") }
     var recording by remember { mutableStateOf(false) }
+    var secondesEnr by remember { mutableStateOf(0) }
+    var enPauseUi by remember { mutableStateOf(false) }
     var liveHolding by remember { mutableStateOf(false) }
     var liveStreamer by remember { mutableStateOf<LiveStreamer?>(null) }
 
@@ -975,6 +1075,17 @@ private fun MeshHome(
         }
             }
 
+    LaunchedEffect(recording, enPauseUi) {
+        if (!recording) {
+            secondesEnr = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(1000)
+            if (!enPauseUi) secondesEnr += 1
+        }
+    }
+
     fun startVoice() {
         if (BleMeshManager.instance == null) {
             log(t("service_off"))
@@ -982,6 +1093,8 @@ private fun MeshHome(
         }
         if (recorder.start()) {
             recording = true
+            secondesEnr = 0
+            enPauseUi = false
             log(t("voice") + "…")
         } else {
             log("Micro indisponible")
@@ -1104,6 +1217,17 @@ private fun MeshHome(
             onRestart()
         } else {
             log("QR code non reconnu")
+        }
+    }
+
+    SideEffect {
+        AppState.annulerVocal = {
+            if (recording) {
+                recorder.annuler()
+                recording = false
+                enPauseUi = false
+                log("Vocal annulé")
+            }
         }
     }
 
@@ -1386,15 +1510,23 @@ private fun MeshHome(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (recording) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp)
-                    ) {
-                        Text("●", color = SamchatColors.Danger, fontSize = 12.sp)
-                        Spacer(Modifier.width(8.dp))
-                        OndesDirectes { recorder.amplitude }
-                    }
-                }
+                    PanneauEnregistrement(
+                        duree = "%d:%02d".format(secondesEnr / 60, secondesEnr % 60),
+                        niveau = { recorder.niveau.intValue },
+                        enPause = enPauseUi,
+                        onPoubelle = {
+                            recorder.annuler()
+                            recording = false
+                            enPauseUi = false
+                            log("Vocal annulé")
+                        },
+                        onPause = {
+                            if (recorder.basculerPause()) enPauseUi = !enPauseUi
+                            else log("Pause impossible sur ce téléphone")
+                        },
+                        onEnvoyer = { stopAndSendVoice() }
+                    )
+                } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
@@ -1433,6 +1565,7 @@ private fun MeshHome(
                         )
                     }
                 }
+                }
             }
         }
     }
@@ -1464,6 +1597,9 @@ private fun BubbleRow(
         else ProfileStore.avatarBitmapOf(context, b.author)
     }
     val pending = b.status?.let { etatDe(it) == Etat.ATTENTE } == true
+    // Couleur du contenu selon la bulle réelle, pas selon le thème
+    val fondBulle = if (b.mine) mineBg else otherBg
+    val contenu = if (fondBulle.luminance() > 0.45f) Color(0xFF111827) else Color.White
     val initial = when {
         b.mine -> displayName.take(1).uppercase()
         unknownAuthor -> "?"
@@ -1518,7 +1654,7 @@ private fun BubbleRow(
                             VoiceBubble(path, green, grey)
                             Text(
                                 "⬇",
-                                color = ink,
+                                color = contenu,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
@@ -1543,7 +1679,7 @@ private fun BubbleRow(
                         )
                     }
                     if (b.text.isNotEmpty() && b.audio == null && b.image == null) {
-                        Text(b.text, color = ink, fontSize = 17.sp)
+                        Text(b.text, color = contenu, fontSize = 17.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(b.time, color = grey, fontSize = 12.sp, fontFamily = FontFamily.Monospace)

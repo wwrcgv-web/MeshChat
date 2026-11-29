@@ -20,7 +20,7 @@
     <uses-feature android:name="android.hardware.wifi.aware" android:required="false" />
     <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
     <application android:label="Samchat" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.MeshChat" android:allowBackup="false" android:supportsRtl="true">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
         <!-- Écran de scan du QR code : forcé en portrait pour que la caméra ne soit plus à l'envers -->
