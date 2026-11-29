@@ -356,19 +356,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Etat { ATTENTE, ENVOYE, RECU, LU, ECHEC }
-
-/** Traduit le statut stocké (texte, hérité) en état affichable. Aucune écriture. */
-private fun etatDe(statut: String?): Etat? = when {
-    statut.isNullOrBlank() -> null
-    statut.contains("Lu") || statut.contains("Read") -> Etat.LU
-    statut.contains("Reçu") || statut.contains("Received") -> Etat.RECU
-    statut.contains("Parti") || statut.contains("Envoyé") || statut.contains("Sent") -> Etat.ENVOYE
-    statut.contains("En attente") || statut.contains("Waiting") -> Etat.ATTENTE
-    statut.contains("Non envoyé") || statut.contains("Not sent") -> Etat.ECHEC
-    else -> null
-}
-
 /** Statut d'une bulle : icône seule, le libellé n'existe que pour l'accessibilité. */
 @Composable
 private fun EtatMessage(statut: String?, fond: Color) {
@@ -810,6 +797,7 @@ private fun MeshHome(
     LaunchedEffect(selectedChat, AppState.serviceOn, inChat) {
         val peer = if (inChat && selectedChat != PUBLIC) selectedChat else null
         AppState.openChat = peer
+        MeshState.marquerConversationOuverte(if (inChat) selectedChat else null)
         val manager = BleMeshManager.instance
         manager?.openChatPeer = peer
         if (peer != null) manager?.markRead(peer)

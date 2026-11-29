@@ -67,8 +67,11 @@ private fun ChatRow(
     online: Boolean,
     avatar: Bitmap?,
     letter: String,
+    unread: Int = 0,
+    etat: Etat? = null,
     onClick: () -> Unit
 ) {
+    val gras = unread > 0
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -91,13 +94,62 @@ private fun ChatRow(
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = SamchatColors.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(preview, color = SamchatColors.Grey, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title, color = SamchatColors.White, fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (time.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(time, color = if (gras) SamchatColors.Green else SamchatColors.Grey, fontSize = 13.sp)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                cochesDe(etat)?.let { (symbole, couleur) ->
+                    Text(symbole, color = couleur, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    preview, color = if (gras) SamchatColors.White else SamchatColors.Grey,
+                    fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (gras) {
+                    Spacer(Modifier.width(8.dp))
+                    Pastille(unread)
+                }
+            }
         }
-        if (time.isNotEmpty()) {
-            Spacer(Modifier.width(8.dp))
-            Text(time, color = SamchatColors.Grey, fontSize = 13.sp)
-        }
+    }
+}
+
+/** Symbole et couleur des coches devant l'aperçu, selon l'état du dernier message. */
+private fun cochesDe(etat: Etat?): Pair<String, Color>? = when (etat) {
+    Etat.ATTENTE -> "⏳" to SamchatColors.Grey
+    Etat.ENVOYE -> "✓" to SamchatColors.Grey
+    Etat.RECU -> "✓✓" to SamchatColors.Grey
+    Etat.LU -> "✓✓" to SamchatColors.Green
+    Etat.ECHEC -> "✗" to SamchatColors.Danger
+    null -> null
+}
+
+/** Pastille verte du nombre de messages non lus. */
+@Composable
+private fun Pastille(nombre: Int) {
+    Box(
+        modifier = Modifier
+            .size(21.dp)
+            .clip(CircleShape)
+            .background(SamchatColors.Green),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            if (nombre > 99) "99+" else nombre.toString(),
+            color = Color.White,
+            fontSize = if (nombre > 99) 9.sp else 11.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -143,8 +195,8 @@ fun ChatListScreen(
 
     fun previewOf(b: ChatBubble?): String = when {
         b == null -> t("no_message")
-        b.audio != null -> (if (b.mine) "${t("you")} : " else "") + "🎤 ${t("voice")}"
-        b.image != null || b.imagePath != null -> (if (b.mine) "${t("you")} : " else "") + "📷 ${t("photo")}"
+        b.audio != null -> (if (b.mine) "${t("you")} : " else "") + "🎤 ${t("preview_voice")}"
+        b.image != null || b.imagePath != null -> (if (b.mine) "${t("you")} : " else "") + "📷 ${t("preview_photo")}"
         else -> (if (b.mine) "${t("you")} : " else "") + b.text
     }
 
@@ -194,7 +246,9 @@ fun ChatListScreen(
                     item {
                         val last = bubbles.lastOrNull { it.chat == ALL_CHAT }
                         ChatRow(t("all_group"), previewOf(last), last?.time?.takeLast(5) ?: "",
-                            online = peers.isNotEmpty(), avatar = null, letter = "👥") { onOpen(ALL_CHAT) }
+                            online = peers.isNotEmpty(), avatar = null, letter = "👥",
+                            unread = MeshState.nonLus[ALL_CHAT] ?: 0,
+                            etat = if (last?.mine == true) etatDe(last.status) else null) { onOpen(ALL_CHAT) }
                     }
                     items(ordered, key = { it.id }) { c ->
                         val last = bubbles.lastOrNull { it.chat == c.id }
@@ -202,7 +256,9 @@ fun ChatListScreen(
                         val name = MeshState.nameOf(c.id)
                         ChatRow("@$name", previewOf(last), last?.time?.takeLast(5) ?: "",
                             online = peers.any { it.id == c.id }, avatar = avatar,
-                            letter = name.take(1).uppercase()) { onOpen(c.id) }
+                            letter = name.take(1).uppercase(),
+                            unread = MeshState.nonLus[c.id] ?: 0,
+                            etat = if (last?.mine == true) etatDe(last.status) else null) { onOpen(c.id) }
                     }
                     if (contacts.isEmpty()) {
                         item {

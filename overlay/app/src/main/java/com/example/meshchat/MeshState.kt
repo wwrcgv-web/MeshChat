@@ -171,11 +171,17 @@ object MeshState {
     private const val PREFS = "meshchat"
     private const val MAX_NOTIF_TEXT = 120
     private const val HISTORY_FILE = "historique.json"
+    /** Compteurs de non-lus, séparés de l'historique pour ne pas en changer la forme. */
+    private const val NON_LUS_FILE = "non_lus.json"
+    private const val PREF_ANCIENS_MARQUES = "anciens_en_attente_marques"
     private const val MEDIA_DIR = "media"
 
     val journal = mutableStateListOf("Samchat prêt.")
     val bubbles = mutableStateListOf<ChatBubble>()
     val counts = mutableStateMapOf<String, Int>()
+
+    /** Messages reçus non lus, par conversation. Sauvegardés dans non_lus.json. */
+    val nonLus = mutableStateMapOf<String, Int>()
 
     /** Pairs à portée, en ce moment. */
     var peers by mutableStateOf(listOf<MeshPeer>())
@@ -206,6 +212,10 @@ object MeshState {
     private val io = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private var historyFile: File? = null
+    private var nonLusFile: File? = null
+
+    /** Conversation actuellement ouverte : elle ne compte pas de non-lus. */
+    @Volatile private var conversationOuverte: String? = null
     private var mediaDir: File? = null
     private var historyLoaded = false
 
@@ -222,6 +232,8 @@ object MeshState {
         if (appContext != null) return
         appContext = context.applicationContext
         loadHistory(context.applicationContext)
+        loadNonLus(context.applicationContext)
+        marquerAnciensEnAttente(context.applicationContext)
         BleMeshManager.listener = { line -> onLine(line) }
         BleMeshManager.peersListener = { list ->
             peers = list
@@ -274,6 +286,65 @@ object MeshState {
         } catch (e: Exception) {
             // Fichier illisible : on repart d'un historique vide, sans bloquer l'app
         }
+    }
+
+    /** Charge les compteurs de non-lus. Fichier absent ou illisible : tout à zéro. */
+    private fun loadNonLus(context: Context) {
+        val f = File(context.filesDir, NON_LUS_FILE)
+        nonLusFile = f
+        if (!f.exists()) return
+        try {
+            val objet = JSONObject(f.readText())
+            objet.keys().forEach { cle ->
+                val nombre = objet.optInt(cle, 0)
+                if (nombre > 0) nonLus[cle] = nombre
+            }
+        } catch (e: Exception) {
+            nonLus.clear()
+        }
+    }
+
+    /** Écrit les compteurs : fichier temporaire puis renommage, jamais d'écriture partielle. */
+    private fun saveNonLus() {
+        val f = nonLusFile ?: return
+        val objet = JSONObject()
+        nonLus.forEach { (cle, nombre) -> objet.put(cle, nombre) }
+        val contenu = objet.toString()
+        saver.execute {
+            try {
+                val tmp = File(f.absolutePath + ".tmp")
+                tmp.writeText(contenu)
+                tmp.renameTo(f)
+            } catch (e: Exception) {
+                // Échec d'écriture : les compteurs restent en mémoire pour ce lancement
+            }
+        }
+    }
+
+    /** L'écran ouvre (ou ferme) une conversation : elle ne compte plus de non-lus. */
+    fun marquerConversationOuverte(chat: String?) {
+        conversationOuverte = chat
+        if (chat != null && nonLus.remove(chat) != null) saveNonLus()
+    }
+
+    /**
+     * Au premier lancement de cette version : les bulles « En attente » déjà présentes sont
+     * marquées « Échec ». Aucune n'a de relance Internet prévue, et les laisser en attente
+     * serait mensonger. Identification : mes messages, statut encore « En attente ».
+     */
+    private fun marquerAnciensEnAttente(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(PREF_ANCIENS_MARQUES, false)) return
+        var change = false
+        for (i in bubbles.indices) {
+            val b = bubbles[i]
+            if (b.mine && etatDe(b.status) == Etat.ATTENTE) {
+                bubbles[i] = b.copy(status = "✗ Non envoyé")
+                change = true
+            }
+        }
+        prefs.edit().putBoolean(PREF_ANCIENS_MARQUES, true).apply()
+        if (change) saveHistory()
     }
 
     /** Écrit les conversations sur le téléphone, en arrière-plan. */
@@ -503,6 +574,10 @@ object MeshState {
             video = keepFile(withStatus.video)
         )
         bubbles.add(shown)
+        if (!shown.mine && shown.chat != conversationOuverte) {
+            nonLus[shown.chat] = (nonLus[shown.chat] ?: 0) + 1
+            saveNonLus()
+        }
         if (bubbles.size > MAX_BUBBLES) removeOldest()
         saveHistory()
     }
