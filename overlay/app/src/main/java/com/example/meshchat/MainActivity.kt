@@ -219,6 +219,8 @@ object AppState {
     var runInBackground by mutableStateOf(true)
     var liveOn by mutableStateOf(false)
     var openChat: String? = null
+    /** Conversation affichée, y compris « Groupe » : sert à la remise à zéro des non-lus. */
+    var chatOuverte: String? = null
 }
 
 class MainActivity : ComponentActivity() {
@@ -300,6 +302,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // Écran visible : relève rapide (5 s) et tout de suite, sans attendre le tour suivant
         RelayPoll.setAppVisible(true)
+        MeshState.marquerConversationOuverte(AppState.chatOuverte)
         RelayPoll.requestNow()
         // Scan BLE rapide le temps de retrouver les voisins, puis mode économe
         BleMeshManager.instance?.setAppVisible(true)
@@ -318,6 +321,8 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // Écran fermé : la relève se calme (30 s) et le scan BLE passe en mode économe
         RelayPoll.setAppVisible(false)
+        // App en arrière-plan ou écran éteint : les messages reçus comptent de nouveau
+        MeshState.marquerConversationOuverte(null)
         BleMeshManager.instance?.setAppVisible(false)
         BleMeshManager.instance?.openChatPeer = null
         if (!AppState.runInBackground && AppState.serviceOn) stopMeshService()
@@ -797,7 +802,8 @@ private fun MeshHome(
     LaunchedEffect(selectedChat, AppState.serviceOn, inChat) {
         val peer = if (inChat && selectedChat != PUBLIC) selectedChat else null
         AppState.openChat = peer
-        MeshState.marquerConversationOuverte(if (inChat) selectedChat else null)
+        AppState.chatOuverte = if (inChat) selectedChat else null
+        MeshState.marquerConversationOuverte(AppState.chatOuverte)
         val manager = BleMeshManager.instance
         manager?.openChatPeer = peer
         if (peer != null) manager?.markRead(peer)

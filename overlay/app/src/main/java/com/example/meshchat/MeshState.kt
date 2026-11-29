@@ -344,7 +344,18 @@ object MeshState {
             }
         }
         prefs.edit().putBoolean(PREF_ANCIENS_MARQUES, true).apply()
-        if (change) saveHistory()
+        if (change) {
+            // Copie de sécurité avant de modifier l'historique sur disque
+            val f = historyFile
+            if (f != null && f.exists()) {
+                try {
+                    f.copyTo(File(f.absolutePath + ".bak"), overwrite = true)
+                } catch (e: Exception) {
+                    // Copie impossible : on continue, l'historique reste modifiable
+                }
+            }
+            saveHistory()
+        }
     }
 
     /** Écrit les conversations sur le téléphone, en arrière-plan. */
