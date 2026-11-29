@@ -13,6 +13,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -307,6 +309,13 @@ class MainActivity : ComponentActivity() {
 
     private val main = Handler(Looper.getMainLooper())
 
+    /** Dès qu'un réseau revient, les messages en attente sont relancés sans attendre. */
+    private val ecouteReseau = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            RelayRetry.relancer(this@MainActivity)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppState.liveOn = getSharedPreferences("meshchat", Context.MODE_PRIVATE).getBoolean("live_on", false)
@@ -356,6 +365,11 @@ class MainActivity : ComponentActivity() {
         MeshState.attach(this)
         RelayClient.attach(this)
         RelayRetry.relancer(this)
+        try {
+            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(ecouteReseau)
+        } catch (e: Exception) {
+            // Pas d'écouteur réseau : la relance se fera au lancement et après chaque relève
+        }
         // Inscription de l'appareil auprès du relais, hors du fil principal (réseau)
         val appContext = applicationContext
         Thread {
@@ -406,6 +420,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        try {
+            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(ecouteReseau)
+        } catch (e: Exception) {
+            // Déjà désenregistré
+        }
         AppState.annulerVocal?.invoke()
         super.onDestroy()
     }
@@ -1046,8 +1065,10 @@ private fun MeshHome(
             if (target != null && key != null && peerPub != null && RelayClient.isEnabled(context)) {
                 // Envoi par Internet : compression et dépôt dans un autre fil, l'écran reste fluide
                 pendingPhoto = null
+                val idPhoto = RelayDispatch.nouvelId()
                 Thread {
-                    val fileId = RelayFile.envoyer(context, key, peerPub, compressPhoto(photo), "photo")
+                    val donnees = compressPhoto(photo)
+                    val fileId = RelayFile.envoyer(context, key, peerPub, donnees, "photo", idPhoto)
                     Handler(Looper.getMainLooper()).post {
                         log("Internet : HTTP ${codeDepot()}")
                         if (fileId == null) log("Internet : ${RelayClient.lastError}")
@@ -1058,6 +1079,13 @@ private fun MeshHome(
                         } else {
                             // Échec : la photo reste en attente, rien n'est perdu
                             pendingPhoto = photo
+                            try {
+                                val cible = File(context.filesDir, "relance_$idPhoto.bin")
+                                cible.writeBytes(donnees)
+                                RelayRetry.enfilerFichier(context, target, idPhoto, "photo", cible.absolutePath)
+                            } catch (e: Exception) {
+                                log("Photo non conservée pour relance")
+                            }
                             log(t("send_fail"))
                         }
                     }
@@ -1119,8 +1147,9 @@ private fun MeshHome(
 
         if (target != null && key != null && peerPub != null && RelayClient.isEnabled(context)) {
             // Envoi par Internet : hors du fil principal, l'écran reste fluide
+            val idVocal = RelayDispatch.nouvelId()
             Thread {
-                val fileId = RelayFile.envoyer(context, key, peerPub, bytes, "audio")
+                val fileId = RelayFile.envoyer(context, key, peerPub, bytes, "audio", idVocal)
                 Handler(Looper.getMainLooper()).post {
                     log("Internet : HTTP ${codeDepot()}")
                     if (fileId == null) log("Internet : ${RelayClient.lastError}")
@@ -1131,6 +1160,13 @@ private fun MeshHome(
                             ChatBubble(true, "moi", t("voice_sent"), null, selectedChat, file.absolutePath, status = "🌐 ${t("sent")}", msgId = fileId)
                         )
                     } else {
+                        try {
+                            val cible = File(context.filesDir, "relance_$idVocal.bin")
+                            cible.writeBytes(bytes)
+                            RelayRetry.enfilerFichier(context, target, idVocal, "audio", cible.absolutePath)
+                        } catch (e: Exception) {
+                            log("Vocal non conservé pour relance")
+                        }
                         log(t("send_fail"))
                     }
                 }

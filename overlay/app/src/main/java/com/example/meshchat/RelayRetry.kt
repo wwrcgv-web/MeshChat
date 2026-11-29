@@ -46,6 +46,25 @@ object RelayRetry {
         }
     }
 
+    /** Met une photo ou un vocal en attente de relance : les octets sont conservés sur disque. */
+    @Synchronized
+    fun enfilerFichier(context: Context, chat: String, id: String, type: String, chemin: String) {
+        val entrees = lire(context)
+        if (entrees.any { it.optString("id") == id }) return
+        entrees.add(
+            JSONObject()
+                .put("chat", chat)
+                .put("id", id)
+                .put("type", type)
+                .put("chemin", chemin)
+                .put("texte", "")
+                .put("tentatives", 0)
+                .put("prochain", 0L)
+                .put("cree", System.currentTimeMillis())
+        )
+        ecrire(context, entrees)
+    }
+
     /** Met un message en attente de relance. Un même identifiant n'est enregistré qu'une fois. */
     @Synchronized
     fun enfiler(context: Context, chat: String, id: String, texte: String) {
@@ -92,14 +111,27 @@ object RelayRetry {
                         restantes.add(entree)
                         continue
                     }
-                    val resultat = RelayDispatch.envoyerParRelais(app, cle, pub, texte, id)
+                    val type = entree.optString("type", "texte")
+                    val chemin = entree.optString("chemin", "")
+                    val source = if (type == "texte") null else File(chemin)
+                    if (source != null && !source.exists()) {
+                        MeshState.addJournal("Relance abandonnée : $id (fichier absent)")
+                        continue
+                    }
+                    val resultat = if (type == "texte") {
+                        RelayDispatch.envoyerParRelais(app, cle, pub, texte, id)
+                    } else {
+                        RelayFile.envoyer(app, cle, pub, source!!.readBytes(), type, id)
+                    }
                     if (resultat != null) {
                         MeshState.marquerEnvoye(id)
+                        if (source != null) source.delete()
                         MeshState.addJournal("Relance réussie : $id")
                         continue
                     }
                     val essais = entree.optInt("tentatives", 0) + 1
                     if (essais >= MAX_ESSAIS) {
+                        if (source != null) source.delete()
                         MeshState.addJournal("Relance abandonnée : $id (3 essais)")
                         continue
                     }
