@@ -82,6 +82,10 @@ import kotlin.math.abs
 class VoiceRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var file: File? = null
+    /** Amplitude maximale mesurée sur les derniers 100 ms : 0 quand on n'enregistre pas. */
+    @Volatile var amplitude: Int = 0
+        private set
+    private var mesure: Thread? = null
 
     fun start(): Boolean {
         val out = File(context.cacheDir, "vocal_envoi.m4a")
@@ -99,6 +103,22 @@ class VoiceRecorder(private val context: Context) {
             rec.start()
             recorder = rec
             file = out
+            amplitude = 0
+            mesure = Thread {
+                while (recorder === rec) {
+                    try {
+                        amplitude = rec.maxAmplitude
+                    } catch (e: Exception) {
+                        break
+                    }
+                    try {
+                        Thread.sleep(100)
+                    } catch (e: InterruptedException) {
+                        break
+                    }
+                }
+                amplitude = 0
+            }.also { it.isDaemon = true; it.start() }
             true
         } catch (e: Exception) {
             rec.release()
@@ -109,6 +129,9 @@ class VoiceRecorder(private val context: Context) {
     fun stop(): ByteArray? {
         val rec = recorder ?: return null
         recorder = null
+        mesure?.interrupt()
+        mesure = null
+        amplitude = 0
         return try {
             rec.stop()
             file?.readBytes()
@@ -478,6 +501,34 @@ private fun durationMsOf(path: String): Long {
 private fun formatMs(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return "%d:%02d".format(s / 60, s % 60)
+}
+
+/** Barres du niveau sonore pendant l'enregistrement : une mesure toutes les 100 ms. */
+@Composable
+private fun OndesDirectes(amplitude: () -> Int) {
+    val barres = remember { mutableStateListOf<Float>() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val valeur = amplitude().coerceIn(0, 32_000) / 32_000f
+            barres.add(valeur)
+            if (barres.size > 24) barres.removeAt(0)
+            delay(100)
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        barres.forEach { v ->
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height((4 + (v * 26)).dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(SamchatColors.Green)
+            )
+        }
+    }
 }
 
 @Composable
@@ -1329,6 +1380,16 @@ private fun MeshHome(
                 color = inputBg,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                if (recording) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp)
+                    ) {
+                        Text("●", color = SamchatColors.Danger, fontSize = 12.sp)
+                        Spacer(Modifier.width(8.dp))
+                        OndesDirectes { recorder.amplitude }
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
@@ -1481,7 +1542,7 @@ private fun BubbleRow(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(b.time, color = grey, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                        EtatMessage(b.status, mineBg)
+                        if (b.mine) EtatMessage(b.status, mineBg)
                     }
                 }
             }
