@@ -197,6 +197,8 @@ object RelayPoll {
         // Confirmation en dernier : un message non confirmé sera relivré au prochain tour,
         // et le dédoublonnage local empêchera de l'afficher deux fois. Jamais de perte.
         if (traites.isNotEmpty()) RelayClient.confirmer(context, traites)
+        // Le réseau vient de répondre : c'est le bon moment pour relancer les dépôts échoués
+        RelayRetry.relancer(context)
     }
 
     private suspend fun processClear(context: Context, senderId: String, clear: ByteArray, key: SecretKey, onResult: (RelayResult) -> Unit) {

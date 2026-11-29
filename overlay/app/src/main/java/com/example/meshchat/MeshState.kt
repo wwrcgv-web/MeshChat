@@ -53,6 +53,7 @@ private fun rank(status: String?): Int = when (status) {
     "✓✓ Lu" -> 5
     "✓✓ Reçu" -> 4
     "✓ Parti" -> 3
+    "🌐 Envoyé" -> 3
     "⏳ En attente" -> 2
     "✗ Non envoyé" -> 1
     else -> 0
@@ -571,6 +572,11 @@ object MeshState {
     /** Accusé « reçu » par le relais : passe le message envoyé par relais à « ✓✓ Reçu ». */
     fun confirmerRelais(msgId: String) {
         setStatus(msgId, "✓✓ Reçu")
+    }
+
+    /** Marque un message comme envoyé après une relance Internet réussie. */
+    fun marquerEnvoye(id: String) {
+        setStatus(id, "🌐 Envoyé")
     }
 
     fun addJournal(line: String) {

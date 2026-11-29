@@ -355,6 +355,7 @@ class MainActivity : ComponentActivity() {
     private fun startAfterTerms() {
         MeshState.attach(this)
         RelayClient.attach(this)
+        RelayRetry.relancer(this)
         // Inscription de l'appareil auprès du relais, hors du fil principal (réseau)
         val appContext = applicationContext
         Thread {
@@ -997,8 +998,9 @@ private fun MeshHome(
             if (target != null && key != null && peerPub != null && RelayClient.isEnabled(context)) {
                 // Envoi par Internet : la requête part dans un autre fil, l'écran reste fluide
                 draft = ""
+                val idEnvoi = RelayDispatch.nouvelId()
                 Thread {
-                    val relayId = RelayDispatch.envoyerParRelais(context, key, peerPub, text)
+                    val relayId = RelayDispatch.envoyerParRelais(context, key, peerPub, text, idEnvoi)
                     Handler(Looper.getMainLooper()).post {
                         log("Internet : HTTP ${codeDepot()}")
                         if (relayId == null) log("Internet : ${RelayClient.lastError}")
@@ -1007,7 +1009,8 @@ private fun MeshHome(
                                 ChatBubble(true, "moi", text, null, selectedChat, status = "🌐 ${t("sent")}", msgId = relayId)
                             )
                                                 } else {
-                            // Échec Internet : repli sur le Bluetooth
+                            // Échec Internet : le message est mis en file de relance
+                            RelayRetry.enfiler(context, target, idEnvoi, text)
                             val m = BleMeshManager.instance
                             val sent = m?.sendMessage(text, target) ?: 0
                             if (sent > 0) {
@@ -1599,7 +1602,7 @@ private fun BubbleRow(
     val pending = b.status?.let { etatDe(it) == Etat.ATTENTE } == true
     // Couleur du contenu selon la bulle réelle, pas selon le thème
     val fondBulle = if (b.mine) mineBg else otherBg
-    val contenu = if (fondBulle.luminance() > 0.45f) Color(0xFF111827) else Color.White
+    val contenu = if (b.mine) ink else Color.White
     val initial = when {
         b.mine -> displayName.take(1).uppercase()
         unknownAuthor -> "?"
