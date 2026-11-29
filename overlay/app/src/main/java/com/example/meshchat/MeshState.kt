@@ -329,33 +329,36 @@ object MeshState {
 
     /**
      * Au premier lancement de cette version : les bulles « En attente » déjà présentes sont
-     * marquées « Échec ». Aucune n'a de relance Internet prévue, et les laisser en attente
-     * serait mensonger. Identification : mes messages, statut encore « En attente ».
+     * marquées « Échec ». Identification : mes messages, statut encore « En attente ».
+     * La copie de sécurité est faite une seule fois, avant toute modification.
      */
     private fun marquerAnciensEnAttente(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(PREF_ANCIENS_MARQUES, false)) return
-        var change = false
-        for (i in bubbles.indices) {
-            val b = bubbles[i]
-            if (b.mine && etatDe(b.status) == Etat.ATTENTE) {
-                bubbles[i] = b.copy(status = "✗ Non envoyé")
-                change = true
+
+        val aMarquer = bubbles.indices.filter {
+            bubbles[it].mine && etatDe(bubbles[it].status) == Etat.ATTENTE
+        }
+        if (aMarquer.isEmpty()) {
+            prefs.edit().putBoolean(PREF_ANCIENS_MARQUES, true).apply()
+            return
+        }
+
+        // Une seule copie, avant de toucher aux bulles : l'historique sur disque reste intact
+        val f = historyFile
+        if (f != null && f.exists()) {
+            try {
+                f.copyTo(File(f.absolutePath + ".bak"), overwrite = true)
+            } catch (e: Exception) {
+                // Copie impossible : on continue, le fichier d'origine sera réécrit une seule fois
             }
+        }
+
+        for (i in aMarquer) {
+            bubbles[i] = bubbles[i].copy(status = "✗ Non envoyé")
         }
         prefs.edit().putBoolean(PREF_ANCIENS_MARQUES, true).apply()
-        if (change) {
-            // Copie de sécurité avant de modifier l'historique sur disque
-            val f = historyFile
-            if (f != null && f.exists()) {
-                try {
-                    f.copyTo(File(f.absolutePath + ".bak"), overwrite = true)
-                } catch (e: Exception) {
-                    // Copie impossible : on continue, l'historique reste modifiable
-                }
-            }
-            saveHistory()
-        }
+        saveHistory()
     }
 
     /** Écrit les conversations sur le téléphone, en arrière-plan. */

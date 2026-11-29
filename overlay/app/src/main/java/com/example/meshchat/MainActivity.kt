@@ -80,7 +80,7 @@ import kotlin.math.abs
 
 /** Enregistre un vocal court (AAC, mono) dans un fichier temporaire du téléphone. */
 class VoiceRecorder(private val context: Context) {
-    private var recorder: MediaRecorder? = null
+    @Volatile private var recorder: MediaRecorder? = null
     private var file: File? = null
     /** Amplitude maximale mesurée sur les derniers 100 ms : 0 quand on n'enregistre pas. */
     @Volatile var amplitude: Int = 0
@@ -105,16 +105,21 @@ class VoiceRecorder(private val context: Context) {
             file = out
             amplitude = 0
             mesure = Thread {
-                while (recorder === rec) {
+                while (true) {
+                    // Relit le champ à chaque tour : stop() peut libérer l'enregistreur entre deux mesures
+                    val courant = recorder ?: break
+                    if (courant !== rec) break
                     try {
-                        amplitude = rec.maxAmplitude
-                    } catch (e: Exception) {
-                        break
+                        amplitude = courant.maxAmplitude
+                    } catch (e: IllegalStateException) {
+                        break          // enregistreur déjà libéré par stop()
+                    } catch (e: RuntimeException) {
+                        break          // erreur native : on arrête la mesure sans bruit
                     }
                     try {
                         Thread.sleep(100)
                     } catch (e: InterruptedException) {
-                        break
+                        break          // stop() nous a interrompus
                     }
                 }
                 amplitude = 0
