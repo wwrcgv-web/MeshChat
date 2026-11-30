@@ -48,12 +48,6 @@ object RelayClient {
             .apply()
     }
 
-    @Suppress("UNUSED_PARAMETER")
-    fun saveToken(context: Context, token: String) {
-    }
-
-    private fun token(context: Context): String = BuildConfig.RELAY_TOKEN
-
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun deviceId(context: Context): String? =
@@ -143,7 +137,7 @@ object RelayClient {
 
     /**
      * Relève la boîte de ce téléphone. Signature d'appareil d'abord ; si elle échoue ou que
-     * l'appareil n'est pas inscrit, repli sur le jeton (le Worker marque alors lu à la lecture).
+     * l'appareil n'est pas inscrit, la relève échoue proprement : plus aucun repli par jeton.
      */
     fun relever(context: Context, boite: String): List<Message> {
         val entetes = entetesSignes("GET", "/relever", null)
@@ -160,29 +154,14 @@ object RelayClient {
                 }
                 return emptyList()
             }
-            // 401 : appareil inconnu du relais, on retombe sur le jeton
-        }
-        return releverAvecJeton(context, boite)
-    }
-
-    private fun releverAvecJeton(context: Context, boite: String): List<Message> {
-        if (token(context).isEmpty()) {
-            lastError = "jeton absent dans l'app (secret RELAY_TOKEN)"
+            // 401 : appareil inconnu du relais ; plus de repli, seul le jeton l'aurait permis
+            lastReleveCode = 401
+            lastError = "appareil non inscrit (HTTP 401)"
             return emptyList()
         }
-        val chemin = "/relever?destinataire=" + URLEncoder.encode(boite, "UTF-8")
-        val r = envoyer("GET", chemin, null, emptyMap())
-        if (r == null) {
-            lastReleveCode = -1
-            lastError = "relève impossible (réseau)"
-            return emptyList()
-        }
-        lastReleveCode = r.first
-        if (r.first != 200) {
-            lastError = "relève refusée (HTTP ${r.first})"
-            return emptyList()
-        }
-        return lireMessages(r.second)
+        lastReleveCode = 0
+        lastError = "appareil non inscrit (signature absente)"
+        return emptyList()
     }
 
     private fun lireMessages(texte: String): List<Message> {
@@ -278,9 +257,6 @@ object RelayClient {
             connexion.connectTimeout = TIMEOUT_MS
             connexion.readTimeout = TIMEOUT_MS
             connexion.setRequestProperty("Content-Type", "application/json")
-            if (token(context).isNotEmpty()) {
-                connexion.setRequestProperty("X-App-Token", token(context))
-            }
             entetes.forEach { (cle, valeur) -> connexion.setRequestProperty(cle, valeur) }
             connexion
         } catch (e: Exception) {

@@ -16,7 +16,6 @@ android {
         // Numéro de build GitHub : une mise à jour doit toujours avoir un versionCode supérieur
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.2.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
-        buildConfigField("String", "RELAY_TOKEN", "\"${System.getenv("RELAY_TOKEN") ?: ""}\"")
     }
     buildFeatures {
         compose = true
