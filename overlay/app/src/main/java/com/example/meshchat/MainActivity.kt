@@ -966,7 +966,6 @@ private fun MeshHome(
         else -> isSystemInDarkTheme()
     }
     val green = SamchatColors.Green
-    val blue = Color(0xFF93C5FD)
     val grey = SamchatColors.Grey
     val bgColor = if (dark) SamchatColors.Background else Color(0xFFF6F7F6)
     val inkColor = if (dark) SamchatColors.White else Color(0xFF111827)
@@ -1510,7 +1509,6 @@ private fun MeshHome(
                                 green = green,
                                 grey = grey,
                                 ink = inkColor,
-                                blue = blue,
                                 mineBg = mineBg,
                                 otherBg = otherBg,
                                 lightGrey = lightGrey,
@@ -1620,7 +1618,6 @@ private fun BubbleRow(
     green: Color,
     grey: Color,
     ink: Color,
-    blue: Color,
     mineBg: Color,
     otherBg: Color,
     lightGrey: Color,
