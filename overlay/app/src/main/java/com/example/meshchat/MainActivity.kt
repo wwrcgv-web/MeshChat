@@ -1675,17 +1675,6 @@ private fun BubbleRow(
                     if (pending && (b.audio != null || b.image != null)) {
                         PendingCircle(green)
                     }
-                    if (pending && b.audio == null && b.image == null) {
-                        Text(
-                            "✕ Annuler",
-                            color = SamchatColors.Danger,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clickable { onLongPress(b) }
-                                .padding(vertical = 4.dp)
-                        )
-                    }
                     b.audio?.let { path ->
                         if (pending) {
                             Text("⏳ ${t("voice")}", color = grey, fontSize = 14.sp)
@@ -1707,14 +1696,16 @@ private fun BubbleRow(
                     }
                     b.imagePath?.let { path ->
                         Text(
-                            "⬇ ${t("saved_photo")}",
-                            color = blue,
-                            fontSize = 14.sp,
+                            "⬇",
+                            color = contenu,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable {
-                                val name = saveToDownloads(context, path, "image/jpeg", "photo")
-                                onLog(if (name != null) "Photo enregistrée : Téléchargements/Samchat/$name" else t("send_fail"))
-                            }.padding(vertical = 6.dp)
+                            modifier = Modifier
+                                .semantics { contentDescription = t("saved_photo") }
+                                .clickable {
+                                    val name = saveToDownloads(context, path, "image/jpeg", "photo")
+                                    onLog(if (name != null) "Photo enregistrée : Téléchargements/Samchat/$name" else t("send_fail"))
+                                }.padding(vertical = 6.dp)
                         )
                     }
                     if (b.text.isNotEmpty() && b.audio == null && b.image == null) {
