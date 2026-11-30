@@ -34,6 +34,18 @@ Dépôt analysé : `wwrcgv-web/MeshChat`, commit `1451985`.
 | 6 | Faux accusés de réception acceptés | À faire | **Corrigé le 22/11/2026** : authentification avant suppression |
 | 7 | APK de debug : mise à jour impossible | À faire | **Fait et vérifié le 22/11/2026** : release signée, mise à jour par-dessus sans perte |
 
+## État réel au 30 novembre 2026 (remplace les statuts ci-dessus)
+
+| # | Erreur | État réel | Preuve |
+|---|---|---|---|
+| 1 | Envoi Internet sur le fil principal | **corrigé et exercé** | dépôts réels `HTTP 201` |
+| 2 | Relèves multiples | **corrigé**, non re-testé depuis | `relay_processed.json` |
+| 3 | Relève hors app | **corrigé et exercé** | messages reçus app fermée |
+| 4 | Envoi service arrêté | **corrigé**, non re-testé depuis | lots A/B/C |
+| 5 | Jeton obligatoire | **partiel** : signature d'appareil opérationnelle, `APP_TOKEN` toujours accepté | `/deposer` en signature seule = 201 |
+| 6 | Faux accusés | **corrigé et validé en usage réel** | accusés ✓/✓✓ observés |
+| 7 | APK de debug | **corrigé et vérifié** | mises à jour successives sans perte |
+
 ## Constat préalable (important)
 
 Le rapport cite des fichiers **absents de ce dépôt** : `RelayReceive.kt`,
@@ -128,8 +140,11 @@ l'est. Chaque fiche ci-dessous a été re-vérifiée sur le code réel.
   de compilation.
 - **Branché le 22/11/2026** (voir « Relais v3 » ci-dessous) : `DeviceKey` signe, `RelayClient`
   s'inscrit auprès du Worker, `/relever` et `/confirmer` sont authentifiés par signature.
-- Il reste à activer `DEPOT_SIGNATURE=true` côté Worker, observer quelques jours, puis retirer
-  `APP_TOKEN` (et rebâtir l'app une dernière fois sans secret de compilation).
+- **Suite (30/11/2026)** : `DEPOT_SIGNATURE=true` activé côté Worker ; l'app dépose par
+  signature seule (`HTTP 201` observé). L'app refuse désormais un dépôt uniquement si le
+  Worker le refuse — plus de sortie anticipée sur jeton vide.
+- **Reste à faire** : retirer `APP_TOKEN` du Worker, puis reconstruire sans secret de
+  compilation. Tant que `APP_TOKEN` existe, un jeton volé reste utilisable.
 
 ### 6. Faux accusés — `BleMeshManager.handleAck()`
 - Défaut : `confirmedId` circule en clair ; `deliveredIds.add`, `store.remove` et
@@ -266,3 +281,71 @@ Côté app :
   `applicationId = io.github.wwrcgv.samchat` (namespace inchangé). Changement à pousser après
   l'export QR de l'utilisateur : le nouvel identifiant crée une application distincte sur le
   téléphone (données non transférées).
+
+## Ajouts du 23 au 30 novembre 2026 (hors document initial)
+
+### Interface des messages — `MainActivity.kt`, `Statut.kt`, `Strings.kt`
+- Coches sous les bulles, **uniquement sur mes messages** : `⏳` attente, `✓` envoyé,
+  `✓✓` reçu, `✓✓` vert foncé `#15803D` lu, `✗` échec. Aucun texte à côté : les libellés
+  (`status_pending/sent/received/read/failed`) ne servent qu'à l'accessibilité.
+- Sur fond pâle, contour sombre de 4 copies décalées pour les coches blanches ; sur fond
+  sombre, blanc pur.
+- Les bulles reçues portaient un statut `🌐 Reçu` posé localement à la réception : il ne
+  produit plus de coches.
+- `Statut.kt` centralise `Etat` + `etatDe()`, partagés par la discussion et la liste.
+- Couleur du contenu (texte, heure, icône ⬇) calculée depuis la bulle (`if (b.mine) ink else
+  Color.White`), plus depuis le thème : une bulle reçue est toujours sombre.
+- Icônes ⬇ seules pour enregistrer vocal et photo (description localisée, clé conservée).
+- Le faux bouton « ✕ Annuler » des textes en attente est supprimé ; l'appui long sur la bulle
+  reste le geste de suppression.
+
+### Pastille de non-lus — `MeshState.kt`, `HomeUi.kt`, `MainActivity.kt`
+- Compteurs par conversation (y compris `public`), persistés dans `non_lus.json`
+  (fichier temporaire puis renommage ; absent ou illisible = zéro).
+- Incrément dans `addBubble` si le message n'est pas de moi et que la conversation n'est pas
+  ouverte ; remise à zéro à l'ouverture ; `onStop` remet la conversation à `null`, `onStart`
+  la restaure via `AppState.chatOuverte`.
+- Liste : pastille verte (`99+` au-delà), heure verte, aperçu sans gras, coches devant
+  l'aperçu (vert `#2FBF71` pour lu).
+- Migration unique : les bulles « En attente » présentes au premier lancement sont marquées
+  `✗ Non envoyé`, après copie de `historique.json` en `.bak`.
+
+### Panneau d'enregistrement — `MainActivity.kt`, `Strings.kt`, manifeste
+- Remplace la barre de saisie : durée, onde en direct (barres toutes les 100 ms, points pour
+  la partie non captée, défilement à 28 barres), poubelle, Pause/Reprendre, envoi.
+- `VoiceRecorder` expose un niveau observable (`mutableIntStateOf`) mesuré par
+  `getMaxAmplitude`, mis à l'échelle en décibels (−60…0 dB).
+- `pause()/resume()` : API 24, `minSdk` 26 ; échec constructeur → journal, état inchangé.
+- `annuler()` : arrête la mesure, libère l'enregistreur, supprime le fichier ; appelée par la
+  poubelle, `onStop` et `onDestroy` (journal `Vocal annulé`).
+- `MainActivity` verrouillée en portrait.
+
+### Relance Internet — `RelayRetry.kt`, `RelayDispatch.kt`, `RelayFile.kt`, `RelayPoll.kt`
+- File `relance.json` : `{chat, id, type, texte|chemin, tentatives, prochain, cree}`.
+- Déclencheurs : lancement, après chaque relève réussie, et `NetworkCallback.onAvailable`
+  (retour du réseau immédiat).
+- 3 essais espacés de 30 s, 60 s, 120 s ; abandon après 24 h ou 3 échecs ; fichier temporaire
+  supprimé après succès ou abandon.
+- **Identifiant d'origine réutilisé** (`idForce` dans `RelayDispatch.envoyerParRelais` et
+  `RelayFile.envoyer`) : pas de doublon affiché chez le destinataire.
+- Textes : file directe. Photos et vocaux : octets écrits dans `filesDir/relance_<id>.bin`
+  avant mise en file.
+- Succès : statut `🌐 Envoyé` (rang 3 ajouté) et journal `Relance réussie`.
+
+### Builds
+- Builds 299 à 310 : release signée, `versionCode` = numéro de run.
+
+## Reste ouvert au 30 novembre 2026
+
+- **`APP_TOKEN` toujours accepté** par le Worker (dernière étape de la ligne 5).
+- **`RelayFile` séquentiel** : 2 essais × 10 s par morceau, un gros fichier bloque longtemps.
+- **Relance jamais exercée en conditions réelles** (coupure puis retour du réseau).
+- **Non-lus jamais testés** sur téléphone (incrément, remise à zéro, survie à la fermeture).
+- **Pause/poubelle du panneau** jamais testées ; rotation verrouillée en portrait.
+- **Traductions réelles** es / pt / ar / zh : copies de l'anglais ; journal encore en français.
+- **Regroupement des notifications** : groupe posé, pas de résumé unique.
+- **Wi-Fi Aware** : découverte et transfert jamais exécutés.
+- **Photo 1600 px / qualité 90** vs limite BLE 250 Ko : arbitrage non tranché.
+- **CGU** : écran d'acceptation, mais aucun texte hébergé publiquement (juridique).
+- **Keystore** : mot de passe et fichier passés en conversation → à sauvegarder hors ligne.
+- **Long-poll du Worker** et **plafond Android 15 `dataSync` (~6 h/jour)** : décisions en suspens.
