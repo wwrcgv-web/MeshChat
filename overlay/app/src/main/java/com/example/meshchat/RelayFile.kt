@@ -1,6 +1,7 @@
 package com.example.meshchat
 
 import android.content.Context
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.SecretKey
@@ -38,24 +39,41 @@ object RelayFile {
         val pool = Executors.newFixedThreadPool(minOf(ENVOIS_SIMULTANES, total))
         return try {
             val taches = (1..total).map { numero ->
-                pool.submit {
-                    if (echec.get()) return@submit false
-                    val m = RelayChunks.morceau(donnees, type, cleSecrete, fileId, numero, total)
-                    var ok = false
-                    for (essai in 1..ESSAIS_PAR_MORCEAU) {
-                        if (RelayClient.deposer(context, destinataire, m.contenuChiffre)) {
-                            ok = true
-                            break
+                pool.submit(Callable {
+                    if (echec.get()) {
+                        false
+                    } else {
+                        val m = RelayChunks.morceau(donnees, type, cleSecrete, fileId, numero, total)
+                        var ok = false
+                        for (essai in 1..ESSAIS_PAR_MORCEAU) {
+                            if (RelayClient.deposer(context, destinataire, m.contenuChiffre)) {
+                                ok = true
+                                break
+                            }
                         }
+                        if (!ok) echec.set(true)
+                        ok
                     }
-                    if (!ok) echec.set(true)
-                    ok
+                })
+            }
+            var tousReussis = true
+            for (tache in taches) {
+                // Une tâche qui plante compte comme un échec d'envoi, jamais comme un plantage
+                val reussi = try {
+                    tache.get()
+                } catch (e: Exception) {
+                    false
+                }
+                if (!reussi) {
+                    tousReussis = false
+                    echec.set(true)
                 }
             }
-            if (taches.any { !it.get() }) null else fileId
+            if (tousReussis) fileId else null
         } catch (e: Exception) {
             null
         } finally {
+            // Fermé dans tous les cas : succès, échec, exception
             pool.shutdown()
         }
     }
