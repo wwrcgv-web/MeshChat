@@ -1,6 +1,8 @@
 package com.example.meshchat
 
 import android.content.Context
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.SecretKey
 
 /**
@@ -16,6 +18,9 @@ object RelayFile {
 
     private const val ESSAIS_PAR_MORCEAU = 2
 
+    /** Dépôts simultanés : trois au plus, pour ne pas saturer le relais ni la batterie. */
+    private const val ENVOIS_SIMULTANES = 3
+
     fun envoyer(
         context: Context,
         cleSecrete: SecretKey,
@@ -29,17 +34,29 @@ object RelayFile {
         val destinataire = RelayDispatch.boiteDe(destinatairePubHex)
         val fileId = idForce ?: RelayChunks.nouvelId()
         val total = RelayChunks.nombreDeMorceaux(donnees.size)
-        for (numero in 1..total) {
-            val m = RelayChunks.morceau(donnees, type, cleSecrete, fileId, numero, total)
-            var ok = false
-            for (essai in 1..ESSAIS_PAR_MORCEAU) {
-                if (RelayClient.deposer(context, destinataire, m.contenuChiffre)) {
-                    ok = true
-                    break
+        val echec = AtomicBoolean(false)
+        val pool = Executors.newFixedThreadPool(minOf(ENVOIS_SIMULTANES, total))
+        return try {
+            val taches = (1..total).map { numero ->
+                pool.submit {
+                    if (echec.get()) return@submit false
+                    val m = RelayChunks.morceau(donnees, type, cleSecrete, fileId, numero, total)
+                    var ok = false
+                    for (essai in 1..ESSAIS_PAR_MORCEAU) {
+                        if (RelayClient.deposer(context, destinataire, m.contenuChiffre)) {
+                            ok = true
+                            break
+                        }
+                    }
+                    if (!ok) echec.set(true)
+                    ok
                 }
             }
-            if (!ok) return null
+            if (taches.any { !it.get() }) null else fileId
+        } catch (e: Exception) {
+            null
+        } finally {
+            pool.shutdown()
         }
-        return fileId
     }
 }
