@@ -574,6 +574,20 @@ object MeshState {
         setStatus(msgId, "✓✓ Reçu")
     }
 
+    /** Marque un message en attente comme définitivement non envoyé (relance abandonnée). */
+    fun marquerEchec(id: String) {
+        var change = false
+        for (i in bubbles.indices) {
+            val b = bubbles[i]
+            val enAttente = etatDe(b.status) == Etat.ATTENTE || b.status == null
+            if (b.msgId == id && enAttente) {
+                bubbles[i] = b.copy(status = "✗ Non envoyé")
+                change = true
+            }
+        }
+        if (change) saveHistory()
+    }
+
     /** Marque un message comme envoyé après une relance Internet réussie. */
     fun marquerEnvoye(id: String) {
         setStatus(id, "🌐 Envoyé")

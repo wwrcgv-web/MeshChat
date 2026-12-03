@@ -371,7 +371,7 @@ object RelayPoll {
             val pub = LocalIdentity.peerPublicHex(context, recipientId) ?: return false
             val encrypted = CryptoEngine.encrypt((PREFIX_ACK + messageId).toByteArray(Charsets.UTF_8), key)
             val content = Base64.encodeToString(encrypted, Base64.NO_WRAP)
-            RelayClient.deposer(context, RelayDispatch.boiteDe(pub), content)
+            RelayClient.deposer(context, RelayDispatch.boiteDe(pub), content).ok
         } catch (e: Exception) {
             false
         }

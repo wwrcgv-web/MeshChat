@@ -94,6 +94,7 @@ object RelayRetry {
                 for ((index, entree) in entrees.withIndex()) {
                     val age = maintenant - entree.optLong("cree", maintenant)
                     if (age > VIE_MS) {
+                        MeshState.marquerEchec(entree.optString("id"))
                         MeshState.addJournal("Relance abandonnée : ${entree.optString("id")} (trop ancien)")
                         continue
                     }
@@ -116,6 +117,7 @@ object RelayRetry {
                     val chemin = entree.optString("chemin", "")
                     val source = if (type == "texte") null else File(chemin)
                     if (source != null && !source.exists()) {
+                        MeshState.marquerEchec(id)
                         MeshState.addJournal("Relance abandonnée : $id (fichier absent)")
                         continue
                     }
@@ -148,12 +150,14 @@ object RelayRetry {
                     }
                     if (code == 413) {
                         if (source != null) source.delete()
+                        MeshState.marquerEchec(id)
                         MeshState.addJournal("Relance abandonnée : $id ($motif)")
                         continue
                     }
                     val essais = entree.optInt("tentatives", 0) + 1
                     if (essais >= MAX_ESSAIS) {
                         if (source != null) source.delete()
+                        MeshState.marquerEchec(id)
                         MeshState.addJournal("Relance abandonnée : $id (3 essais, $motif)")
                         continue
                     }

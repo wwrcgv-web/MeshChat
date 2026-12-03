@@ -118,10 +118,10 @@ object RelayClient {
             .put("contenu_chiffre", contenuChiffre)
             .toString()
         val entetes = entetesSignes("POST", "/deposer", corps)
-        if (entetes.isEmpty()) {
-            return ResultatDepot(false, 0, "appareil non inscrit (signature absente)")
+        if (entetes.valeurs.isEmpty()) {
+            return ResultatDepot(false, 0, entetes.motif)
         }
-        val reponse = envoyer("POST", "/deposer", corps, entetes)
+        val reponse = envoyer("POST", "/deposer", corps, entetes.valeurs)
             ?: return ResultatDepot(false, -1, "réseau indisponible")
         return if (reponse.first == 201) {
             ResultatDepot(true, 201, "")
@@ -142,8 +142,8 @@ object RelayClient {
      */
     fun relever(context: Context, boite: String): List<Message> {
         val entetes = entetesSignes("GET", "/relever", null)
-        if (entetes.isNotEmpty()) {
-            val r = envoyer("GET", "/relever", null, entetes)
+        if (entetes.valeurs.isNotEmpty()) {
+            val r = envoyer("GET", "/relever", null, entetes.valeurs)
             if (r != null && r.first == 200) {
                 return lireMessages(r.second)
             }
@@ -185,8 +185,8 @@ object RelayClient {
         if (ids.isEmpty()) return true
         val corps = JSONObject().put("ids", JSONArray(ids)).toString()
         val entetes = entetesSignes("POST", "/confirmer", corps)
-        if (entetes.isEmpty()) return false
-        val r = envoyer("POST", "/confirmer", corps, entetes) ?: return false
+        if (entetes.valeurs.isEmpty()) return false
+        val r = envoyer("POST", "/confirmer", corps, entetes.valeurs) ?: return false
         if (r.first != 200) {
             lastError = "confirmation refusée (HTTP ${r.first})"
             return false
@@ -195,17 +195,24 @@ object RelayClient {
     }
 
     /** En-têtes de signature d'appareil. Vide si l'appareil n'est pas inscrit. */
-    private fun entetesSignes(methode: String, chemin: String, corps: String?): Map<String, String> {
-        val context = appContext ?: return emptyMap()
-        val id = deviceId(context) ?: return emptyMap()
+    /** En-têtes signés, ou motif précis quand la signature est impossible. */
+    private data class Entetes(val valeurs: Map<String, String>, val motif: String)
+
+    private fun entetesSignes(methode: String, chemin: String, corps: String?): Entetes {
+        val context = appContext ?: return Entetes(emptyMap(), "contexte indisponible")
+        val id = deviceId(context) ?: return Entetes(emptyMap(), "identifiant d'appareil absent")
         val horodatage = System.currentTimeMillis() / 1000
         val empreinte = sha256Hex(corps ?: "")
         val message = "$methode\n$chemin\n$empreinte\n$horodatage"
-        val signature = DeviceKey.signRaw(message.toByteArray(Charsets.UTF_8)) ?: return emptyMap()
-        return mapOf(
-            "X-Device-Id" to id,
-            "X-Timestamp" to horodatage.toString(),
-            "X-Signature" to Base64.encodeToString(signature, Base64.NO_WRAP)
+        val signature = DeviceKey.signRaw(message.toByteArray(Charsets.UTF_8))
+            ?: return Entetes(emptyMap(), "signature impossible")
+        return Entetes(
+            mapOf(
+                "X-Device-Id" to id,
+                "X-Timestamp" to horodatage.toString(),
+                "X-Signature" to Base64.encodeToString(signature, Base64.NO_WRAP)
+            ),
+            ""
         )
     }
 
