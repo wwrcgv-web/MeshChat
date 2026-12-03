@@ -511,9 +511,15 @@ private fun Coche(texte: String, couleur: Color, contour: Color?) {
 
 private fun ouiNon(valeur: Boolean): String = if (valeur) "oui" else "non"
 
-private fun codeDepot(): String {
-    val code = RelayClient.lastDepotCode
+/** Libellé du code HTTP d'un dépôt : « réseau » quand la connexion a échoué. */
+private fun libelleDepot(depot: RelayClient.ResultatDepot?): String {
+    val code = depot?.code ?: 0
     return if (code < 0) "réseau" else code.toString()
+}
+
+private fun detailDepot(depot: RelayClient.ResultatDepot?): String {
+    val motif = depot?.motif.orEmpty()
+    return if (motif.isEmpty()) "" else " ($motif)"
 }
 
 private const val KEY_CGU_ACCEPTED = "cgv_accepted"
@@ -1018,13 +1024,12 @@ private fun MeshHome(
                 draft = ""
                 val idEnvoi = RelayDispatch.nouvelId()
                 Thread {
-                    val relayId = RelayDispatch.envoyerParRelais(context, key, peerPub, text, idEnvoi)
+                    val envoi = RelayDispatch.envoyerParRelais(context, key, peerPub, text, idEnvoi)
                     Handler(Looper.getMainLooper()).post {
-                        log("Internet : HTTP ${codeDepot()}")
-                        if (relayId == null) log("Internet : ${RelayClient.lastError}")
-                        if (relayId != null) {
+                        log("Internet : HTTP ${libelleDepot(envoi.depot)}${detailDepot(envoi.depot)}")
+                        if (envoi.id != null) {
                             MeshState.addBubble(
-                                ChatBubble(true, "moi", text, null, selectedChat, status = "🌐 ${t("sent")}", msgId = relayId)
+                                ChatBubble(true, "moi", text, null, selectedChat, status = "🌐 ${t("sent")}", msgId = envoi.id)
                             )
                                                 } else {
                             // Échec Internet : le message est mis en file de relance
@@ -1067,13 +1072,12 @@ private fun MeshHome(
                 val idPhoto = RelayDispatch.nouvelId()
                 Thread {
                     val donnees = compressPhoto(photo)
-                    val fileId = RelayFile.envoyer(context, key, peerPub, donnees, "photo", idPhoto)
+                    val envoiPhoto = RelayFile.envoyer(context, key, peerPub, donnees, "photo", idPhoto)
                     Handler(Looper.getMainLooper()).post {
-                        log("Internet : HTTP ${codeDepot()}")
-                        if (fileId == null) log("Internet : ${RelayClient.lastError}")
-                        if (fileId != null) {
+                        log("Internet : HTTP ${libelleDepot(envoiPhoto.echec)}${detailDepot(envoiPhoto.echec)}")
+                        if (envoiPhoto.fileId != null) {
                             MeshState.addBubble(
-                                ChatBubble(true, "moi", t("photo_sent"), photo, selectedChat, status = "🌐 ${t("sent")}", msgId = fileId)
+                                ChatBubble(true, "moi", t("photo_sent"), photo, selectedChat, status = "🌐 ${t("sent")}", msgId = envoiPhoto.fileId)
                             )
                         } else {
                             // Échec : la photo reste en attente, rien n'est perdu
@@ -1148,15 +1152,14 @@ private fun MeshHome(
             // Envoi par Internet : hors du fil principal, l'écran reste fluide
             val idVocal = RelayDispatch.nouvelId()
             Thread {
-                val fileId = RelayFile.envoyer(context, key, peerPub, bytes, "audio", idVocal)
+                val envoiVocal = RelayFile.envoyer(context, key, peerPub, bytes, "audio", idVocal)
                 Handler(Looper.getMainLooper()).post {
-                    log("Internet : HTTP ${codeDepot()}")
-                    if (fileId == null) log("Internet : ${RelayClient.lastError}")
-                    if (fileId != null) {
+                    log("Internet : HTTP ${libelleDepot(envoiVocal.echec)}${detailDepot(envoiVocal.echec)}")
+                    if (envoiVocal.fileId != null) {
                         val file = File(context.cacheDir, "vocal_${System.currentTimeMillis()}.m4a")
                         file.writeBytes(bytes)
                         MeshState.addBubble(
-                            ChatBubble(true, "moi", t("voice_sent"), null, selectedChat, file.absolutePath, status = "🌐 ${t("sent")}", msgId = fileId)
+                            ChatBubble(true, "moi", t("voice_sent"), null, selectedChat, file.absolutePath, status = "🌐 ${t("sent")}", msgId = envoiVocal.fileId)
                         )
                     } else {
                         try {

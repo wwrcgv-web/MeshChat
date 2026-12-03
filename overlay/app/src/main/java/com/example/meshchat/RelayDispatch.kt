@@ -37,18 +37,23 @@ object RelayDispatch {
      * Chiffre « ID:<msgId>|<texte> » avec la clé partagée puis le dépose sur le relais.
      * Retourne l'identifiant du message si le relais l'a accepté, sinon null.
      */
+    /** Identifiant retenu (si accepté) et résultat du dépôt, propre à cet appel. */
+    data class ResultatEnvoi(val id: String?, val depot: RelayClient.ResultatDepot)
+
     fun envoyerParRelais(
         context: Context,
         cleSecrete: SecretKey,
         destinatairePubHex: String,
         texte: String,
         idForce: String? = null
-    ): String? {
-        if (!RelayClient.isEnabled(context)) return null
+    ): ResultatEnvoi {
+        if (!RelayClient.isEnabled(context)) {
+            return ResultatEnvoi(null, RelayClient.ResultatDepot(false, 0, "mode Sans Internet"))
+        }
         val msgId = idForce ?: nouvelId()
         val chiffre = CryptoEngine.encrypt("ID:$msgId|$texte".toByteArray(Charsets.UTF_8), cleSecrete)
         val contenu = Base64.encodeToString(chiffre, Base64.NO_WRAP)
-        val boite = boiteDe(destinatairePubHex)
-        return if (RelayClient.deposer(context, boite, contenu)) msgId else null
+        val depot = RelayClient.deposer(context, boiteDe(destinatairePubHex), contenu)
+        return ResultatEnvoi(if (depot.ok) msgId else null, depot)
     }
 }

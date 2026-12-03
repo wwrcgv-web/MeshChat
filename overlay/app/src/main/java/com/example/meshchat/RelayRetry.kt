@@ -90,7 +90,8 @@ object RelayRetry {
             try {
                 val maintenant = System.currentTimeMillis()
                 val restantes = mutableListOf<JSONObject>()
-                for (entree in lire(app)) {
+                val entrees = lire(app)
+                for ((index, entree) in entrees.withIndex()) {
                     val age = maintenant - entree.optLong("cree", maintenant)
                     if (age > VIE_MS) {
                         MeshState.addJournal("Relance abandonnée : ${entree.optString("id")} (trop ancien)")
@@ -118,27 +119,48 @@ object RelayRetry {
                         MeshState.addJournal("Relance abandonnée : $id (fichier absent)")
                         continue
                     }
-                    val resultat = if (type == "texte") {
-                        RelayDispatch.envoyerParRelais(app, cle, pub, texte, id)
+                    val succes: Boolean
+                    val echec: RelayClient.ResultatDepot?
+                    if (type == "texte") {
+                        val envoi = RelayDispatch.envoyerParRelais(app, cle, pub, texte, id)
+                        succes = envoi.id != null
+                        echec = envoi.depot
                     } else {
-                        RelayFile.envoyer(app, cle, pub, source!!.readBytes(), type, id)
+                        val envoi = RelayFile.envoyer(app, cle, pub, source!!.readBytes(), type, id)
+                        succes = envoi.fileId != null
+                        echec = envoi.echec
                     }
-                    if (resultat != null) {
+                    if (succes) {
                         MeshState.marquerEnvoye(id)
                         if (source != null) source.delete()
                         MeshState.addJournal("Relance réussie : $id")
                         continue
                     }
+                    val code = echec?.code ?: 0
+                    val motif = echec?.motif ?: "échec inconnu"
+                    if (code == 429) {
+                        // Limite du relais : on reporte et on arrête ce passage, sans marteler
+                        entree.put("prochain", maintenant + 5 * 60_000L)
+                        restantes.add(entree)
+                        restantes.addAll(entrees.drop(index + 1))
+                        MeshState.addJournal("Relance reportée : $id (limite du relais, 5 min)")
+                        break
+                    }
+                    if (code == 413) {
+                        if (source != null) source.delete()
+                        MeshState.addJournal("Relance abandonnée : $id ($motif)")
+                        continue
+                    }
                     val essais = entree.optInt("tentatives", 0) + 1
                     if (essais >= MAX_ESSAIS) {
                         if (source != null) source.delete()
-                        MeshState.addJournal("Relance abandonnée : $id (3 essais)")
+                        MeshState.addJournal("Relance abandonnée : $id (3 essais, $motif)")
                         continue
                     }
                     entree.put("tentatives", essais)
                     entree.put("prochain", maintenant + 30_000L * essais)
                     restantes.add(entree)
-                    MeshState.addJournal("Relance échouée : $id (essai $essais, HTTP ${RelayClient.lastDepotCode})")
+                    MeshState.addJournal("Relance échouée : $id (essai $essais, HTTP $code — $motif)")
                 }
                 ecrire(app, restantes)
             } finally {

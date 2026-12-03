@@ -22,6 +22,12 @@ object RelayFile {
     /** Dépôts simultanés : trois au plus, pour ne pas saturer le relais ni la batterie. */
     private const val ENVOIS_SIMULTANES = 3
 
+    /** Plafond du récepteur : au-delà, il refuse les morceaux. */
+    private const val MAX_MORCEAUX = 250
+
+    /** Identifiant retenu (si complet) et premier échec rencontré, propre à cet appel. */
+    data class ResultatFichier(val fileId: String?, val echec: RelayClient.ResultatDepot?)
+
     fun envoyer(
         context: Context,
         cleSecrete: SecretKey,
@@ -29,13 +35,21 @@ object RelayFile {
         donnees: ByteArray,
         type: String,
         idForce: String? = null
-    ): String? {
-        if (!RelayClient.isEnabled(context)) return null
-        if (donnees.isEmpty()) return null
+    ): ResultatFichier {
+        if (!RelayClient.isEnabled(context)) {
+            return ResultatFichier(null, RelayClient.ResultatDepot(false, 0, "mode Sans Internet"))
+        }
+        if (donnees.isEmpty()) {
+            return ResultatFichier(null, RelayClient.ResultatDepot(false, 0, "fichier vide"))
+        }
+        if (donnees.size > MAX_VIDEO_BYTES || RelayChunks.nombreDeMorceaux(donnees.size) > MAX_MORCEAUX) {
+            return ResultatFichier(null, RelayClient.ResultatDepot(false, 413, "fichier trop lourd : 20 Mo maximum"))
+        }
         val destinataire = RelayDispatch.boiteDe(destinatairePubHex)
         val fileId = idForce ?: RelayChunks.nouvelId()
         val total = RelayChunks.nombreDeMorceaux(donnees.size)
         val echec = AtomicBoolean(false)
+        val premierEchec = java.util.concurrent.atomic.AtomicReference<RelayClient.ResultatDepot?>(null)
         val pool = Executors.newFixedThreadPool(minOf(ENVOIS_SIMULTANES, total))
         return try {
             val taches = (1..total).map { numero ->
@@ -46,10 +60,12 @@ object RelayFile {
                         val m = RelayChunks.morceau(donnees, type, cleSecrete, fileId, numero, total)
                         var ok = false
                         for (essai in 1..ESSAIS_PAR_MORCEAU) {
-                            if (RelayClient.deposer(context, destinataire, m.contenuChiffre)) {
+                            val resultat = RelayClient.deposer(context, destinataire, m.contenuChiffre)
+                            if (resultat.ok) {
                                 ok = true
                                 break
                             }
+                            premierEchec.compareAndSet(null, resultat)
                         }
                         if (!ok) echec.set(true)
                         ok
@@ -69,9 +85,10 @@ object RelayFile {
                     echec.set(true)
                 }
             }
-            if (tousReussis) fileId else null
+            if (tousReussis) ResultatFichier(fileId, null)
+            else ResultatFichier(null, premierEchec.get() ?: RelayClient.ResultatDepot(false, 0, "échec inconnu"))
         } catch (e: Exception) {
-            null
+            ResultatFichier(null, RelayClient.ResultatDepot(false, 0, "erreur interne d'envoi"))
         } finally {
             // Fermé dans tous les cas : succès, échec, exception
             pool.shutdown()

@@ -31,8 +31,8 @@ object RelayClient {
     /** Code HTTP de la dernière relève : 0 = pas encore de réponse, -1 = connexion impossible. */
     @Volatile var lastReleveCode: Int = 0
 
-    /** Code HTTP du dernier dépôt : 0 = non tenté, -1 = réseau indisponible. */
-    @Volatile var lastDepotCode: Int = 0
+    /** Résultat d'un dépôt : un par appel, jamais partagé entre threads. */
+    data class ResultatDepot(val ok: Boolean, val code: Int, val motif: String)
 
     /** Un message relevé : son identifiant en base et son contenu chiffré. */
     data class Message(val id: String, val contenu: String)
@@ -112,25 +112,27 @@ object RelayClient {
      * Dépose un contenu chiffré. L'authentification est décidée par le Worker : jeton s'il existe,
      * sinon signature d'appareil (activée par DEPOT_SIGNATURE côté Worker).
      */
-    fun deposer(context: Context, destinataireHache: String, contenuChiffre: String): Boolean {
-        lastDepotCode = 0
+    fun deposer(context: Context, destinataireHache: String, contenuChiffre: String): ResultatDepot {
         val corps = JSONObject()
             .put("destinataire", destinataireHache)
             .put("contenu_chiffre", contenuChiffre)
             .toString()
-        // La signature est ajoutée quand elle existe : le Worker compte alors par appareil
         val entetes = entetesSignes("POST", "/deposer", corps)
-        val reponse = envoyer("POST", "/deposer", corps, entetes)
-        if (reponse == null) {
-            lastDepotCode = -1
-            return false
+        if (entetes.isEmpty()) {
+            return ResultatDepot(false, 0, "appareil non inscrit (signature absente)")
         }
-        lastDepotCode = reponse.first
+        val reponse = envoyer("POST", "/deposer", corps, entetes)
+            ?: return ResultatDepot(false, -1, "réseau indisponible")
         return if (reponse.first == 201) {
-            true
+            ResultatDepot(true, 201, "")
         } else {
-            if (reponse.first > 0) lastError = "le serveur a répondu ${reponse.first}"
-            false
+            val motif = when (reponse.first) {
+                429 -> "limite du relais atteinte (429)"
+                401 -> "signature refusée (401)"
+                413 -> "contenu trop lourd (413)"
+                else -> "le serveur a répondu ${reponse.first}"
+            }
+            ResultatDepot(false, reponse.first, motif)
         }
     }
 
